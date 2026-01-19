@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HCJ++ YouTube Simulator</title>
+<style>
+body{margin:0;font-family:Arial,sans-serif;background:#f9f9f9;display:flex;flex-direction:column;height:100vh;overflow:hidden;}
+header{position:fixed;top:0;left:0;right:0;height:60px;background:white;display:flex;align-items:center;padding:0 10px;box-shadow:0 1px 5px rgba(0,0,0,0.1);z-index:10;}
+header button{padding:6px 10px;margin-left:5px;border:none;background:#cc0000;color:white;border-radius:4px;cursor:pointer;}
+main{margin-top:70px;display:flex;flex:1;height:calc(100vh - 70px);}
+#sidebar{width:120px;background:white;box-shadow:1px 0 5px rgba(0,0,0,0.1);display:flex;flex-direction:column;padding:10px;}
+#sidebar button{margin:5px 0;padding:8px;border:none;border-radius:4px;background:#eee;cursor:pointer;}
+#videoGrid{flex:1;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;padding:10px;overflow-y:auto;}
+.video-card{background:white;box-shadow:0 1px 3px rgba(0,0,0,0.1);border-radius:5px;overflow:hidden;cursor:pointer;display:flex;flex-direction:column;position:relative;}
+.video-card video{width:100%;aspect-ratio:16/9;object-fit:cover;}
+.video-card h4{margin:5px 10px;font-size:14px;}
+#playerOverlay{position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.95);display:none;flex-direction:column;align-items:center;justify-content:center;z-index:20;}
+#playerOverlay video{width:90%;max-width:1280px;aspect-ratio:16/9;object-fit:contain;}
+#playerOverlay #closePlayer{position:absolute;top:10px;right:10px;padding:5px 10px;background:#555;color:white;border:none;border-radius:4px;cursor:pointer;}
+</style>
+</head>
+<body>
+
+<header>
+<button id="uploadBtn">Upload</button>
+<input type="file" id="fileInput" accept="video/*" style="display:none">
+</header>
+
+<main>
+<div id="sidebar">
+<button id="homeBtn">Home</button>
+</div>
+<div id="videoGrid"></div>
+</main>
+
+<div id="playerOverlay">
+<video id="player" controls controlsList="nodownload"></video>
+<button id="closePlayer">Close</button>
+</div>
+
+<script>
+let videoData = [];
+let currentVideo = null;
+
+const videoGrid = document.getElementById('videoGrid');
+const uploadBtn = document.getElementById('uploadBtn');
+const fileInput = document.getElementById('fileInput');
+const playerOverlay = document.getElementById('playerOverlay');
+const player = document.getElementById('player');
+const closePlayer = document.getElementById('closePlayer');
+
+// Disable right-click on all videos
+document.addEventListener('contextmenu', e=>{
+    if(e.target.tagName==='VIDEO') e.preventDefault();
+});
+
+// --- IndexedDB setup ---
+let db;
+const request = indexedDB.open('HCJ_Videos',1);
+request.onupgradeneeded = e => {
+    db = e.target.result;
+    if(!db.objectStoreNames.contains('videos')){
+        db.createObjectStore('videos',{keyPath:'id'});
+    }
+};
+request.onsuccess = e => {
+    db = e.target.result;
+    loadVideos();
+};
+
+// --- Load videos ---
+function loadVideos(){
+    const tx = db.transaction('videos','readonly');
+    const store = tx.objectStore('videos');
+    store.getAll().onsuccess = e=>{
+        videoData = e.target.result;
+        videoData.forEach(v=>{
+            if(v.blob)v.src = URL.createObjectURL(new Blob([v.blob]));
+        });
+        renderVideos();
+    };
+}
+
+// --- Save video ---
+function saveVideo(video){
+    const tx = db.transaction('videos','readwrite');
+    const store = tx.objectStore('videos');
+    store.put(video);
+}
+
+// --- Delete video ---
+function deleteVideo(id){
+    if(!confirm("Delete this video?")) return;
+    const tx = db.transaction('videos','readwrite');
+    const store = tx.objectStore('videos');
+    store.delete(id);
+    videoData = videoData.filter(v=>v.id!==id);
+    renderVideos();
+}
+
+// --- Upload ---
+uploadBtn.addEventListener('click',()=>fileInput.click());
+fileInput.addEventListener('change', async e=>{
+    const file = e.target.files[0];
+    if(file){
+        const title = prompt("Video title:", file.name) || file.name;
+
+        // Convert file to ArrayBuffer
+        const arrayBuffer = await file.arrayBuffer();
+
+        const newVideo = {
+            id: crypto.randomUUID(),
+            title,
+            blob: arrayBuffer,
+            src: URL.createObjectURL(file)
+        };
+        videoData.push(newVideo);
+        saveVideo(newVideo);
+
+        // Users can upload as many times as they want
+        renderVideos();
+    }
+});
+
+// --- Render ---
+function renderVideos(){
+    videoGrid.innerHTML="";
+    videoData.forEach(v=>{
+        const card = document.createElement('div');
+        card.className = 'video-card';
+        card.innerHTML = `<video src="${v.src}" muted controls controlsList="nodownload"></video><h4>${v.title}</h4>`;
+
+        // --- Play on click ---
+        card.addEventListener('click',()=>playVideo(v));
+
+        // --- Long press to delete ---
+        let pressTimer;
+        card.addEventListener('touchstart', e=>{
+            pressTimer = setTimeout(()=>deleteVideo(v.id), 800);
+        });
+        card.addEventListener('touchend', e=>{
+            clearTimeout(pressTimer);
+        });
+        card.addEventListener('mousedown', e=>{
+            pressTimer = setTimeout(()=>deleteVideo(v.id), 800);
+        });
+        card.addEventListener('mouseup', e=>{
+            clearTimeout(pressTimer);
+        });
+
+        videoGrid.appendChild(card);
+    });
+}
+
+// --- Play video ---
+function playVideo(video){
+    currentVideo = video;
+    player.src = video.src;
+    playerOverlay.style.display = 'flex';
+    player.play();
+}
+closePlayer.addEventListener('click',()=>{
+    player.pause();
+    playerOverlay.style.display = 'none';
+});
+</script>
+
+</body>
+</html>
